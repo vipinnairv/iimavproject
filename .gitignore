@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+# GL dumps, workbooks and run outputs hold FCRA data. Keep them off git.
+tests/golden/*
+!tests/golden/README.md
+runs/
+*.xlsx
+*.xls
+*.parquet
+*.pptx
+*.zip
+# Built by scripts/seed_from_workbook.py from the workbook and GL dumps
+config_seed/*
+!config_seed/rules.yaml
+web/node_modules/

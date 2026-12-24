@@ -1,0 +1,59 @@
+# Interest is shown as a receipt, net of what is reversed on premature closure. ARCHITECTURE.md 8.4 and 8.5.
+settings:
+  interest_accounts: '^Interest (?:Received )?on (?:Fixed Deposit|Term Deposit|Saving A/C)'
+  interest_moved_to_grant: 'Interest for Q\d.*Transferred'
+  reco_tolerance: 5
+  # Limits for the flags in Insights. ARCHITECTURE.md 12.1.
+  near_budget: 0.9
+  low_use: 0.3
+  low_use_months: 4
+  spike_times: 2
+  # Name of the LLM that may word the notes. While it is empty, the notes come from fixed sentences only.
+  llm_model:
+
+# Account rules. The first account rule that matches a line wins, so the exceptions
+# come before the balance sheet pattern. Exclude rules drop expense lines only.
+# Asset purchases (computers, furniture) are expenses of the cost centre they are booked in,
+# so they have no rule here. Vipin Nair, 24.12.2026.
+account_rules:
+  - name: provident_fund_nfc
+    treatment: expense
+    account_pattern: '^Provident Fund - NFC$'
+    note: Expense account that the balance sheet pattern would catch through "Fund - NFC". ARCHITECTURE.md 8.1.
+
+  - name: nps_employer_contribution
+    treatment: balance_sheet
+    account_pattern: 'NPS Employer Contribution'
+    note: Credit to a payable in the payroll JV. ARCHITECTURE.md 8.1.
+
+  - name: bank_charges
+    treatment: bank_charge
+    account_pattern: '^Bank (Service )?Charges - N?FC$'
+    note: Always reduced from Grant received or Currency Gain. In SISFS it is part of Management Fees. Vipin Nair, 24.12.2026.
+
+  - name: prepaid_expenses
+    treatment: balance_sheet
+    account_pattern: '^Prepaid Expenses - N?FC$'
+    note: Never counted. Vipin Nair, 24.12.2026.
+
+  - name: balance_sheet_pattern
+    treatment: balance_sheet
+    account_pattern: 'Payable|Receivable|Utility Account|Kotak|SBI|RBL|TDS|Advance|Grant received|Grant Received|Non Recurring Expenditure Out|Interest|FD |Fixed Deposit|Income|Mentoring Equity|CCPS|PIF|Security Deposit|Loan Fund|Incubation Charges|Foreign Exchange|Provision for|Opening|Total|Closing|Professional Tax|Accured|Accrued|\d{8,}|Fund - NFC|Endowment|Investment|Shares|Debentures|Capital|Revenue|Rent Received|Unspent'
+    note: Moved unchanged from the manual MIS.
+
+  - name: period_closing
+    treatment: exclude
+    voucher_type_pattern: '^Period Closing Voucher$'
+    note: Year end closing entry. ARCHITECTURE.md 8.2.
+
+  - name: expense_transfer_or_reversal
+    treatment: exclude
+    voucher_type_pattern: '^Journal Entry$'
+    remarks_pattern: 'Expense Transfer|Expense Reversal'
+    note: Moves expenses to the grant ledger. The reversal shows only in the reco. ARCHITECTURE.md 8.2.
+
+  - name: capitalisation
+    treatment: exclude
+    voucher_type_pattern: '^Journal Entry$'
+    remarks_pattern: 'capitalisation'
+    note: Moves an asset purchase out of expenses. ARCHITECTURE.md 8.2.
