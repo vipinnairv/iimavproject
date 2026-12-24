@@ -8,8 +8,8 @@ import io
 import json
 import os
 import re
-import tempfile
 import zipfile
+from calendar import monthrange
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated
@@ -23,11 +23,17 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from api.accounts import PREPARER, REVIEWER, ROLES, AccountError, Accounts
 from api.work import ROOT, State, Work, WorkError, details, entries, figures
+from api.work import _tb as trial_balance
 from core.checks.tieouts import FAIL, accept
 from core.compare import compare_runs, list_runs
 from core.config.decisions import add_decisions
+from core.config import store
+from core.config.book import read_book, write_book
+from core.config.decisions import load_decisions
 from core.config.loader import SEED, load_config
-from core.config.schema import Action, Decision
+from core.config.register import (ProjectIn, RegisterError, bring_back, cost_centres, drop_project, get_project, pattern_text,
+                                  place_cost_centres, put_project)
+from core.config.schema import Action, Category, Config, Decision
 from core.distribute import mail, microsoft
 from core.insights.narrative import Notes, llm_notes
 from core.outputs.excel.make import WorkbookError, file_name, make_workbook
@@ -90,6 +96,13 @@ class SendIn(BaseModel):
     again: bool = False
 
 
+class PlaceIn(BaseModel):
+    cost_centres: list[str]
+    project: str | None = None  # None leaves them out of the MIS
+    head_code: str | None = None
+    back: bool = False  # takes back an earlier leave out
+
+
 class TableIn(BaseModel):
     text: str
 
@@ -97,6 +110,7 @@ class TableIn(BaseModel):
 def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | None = None) -> FastAPI:
     runs = runs or Path(os.environ.get("BVA_RUNS", ROOT / "runs"))
     seed = Path(os.environ.get("BVA_CONFIG", seed))
+    store.start(seed)
     work, accounts, signed_in = Work(runs, seed), Accounts(runs / "app.db"), microsoft.SignIns()
 
     app = FastAPI(title="Budget Vs Actual", docs_url=None, redoc_url=None, openapi_url=None)
@@ -121,8 +135,12 @@ def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | N
             r.headers["Cache-Control"] = "no-store"
         return r
 
-    for kind in (AccountError, WorkError, WorkbookError, UpdateError, PlanError, mail.MailError):
+    for kind in (AccountError, WorkError, RegisterError, WorkbookError, UpdateError, PlanError, mail.MailError):
         app.add_exception_handler(kind, lambda _, e: JSONResponse(dict(detail=str(e)), 400))
+
+    @app.exception_handler(ValidationError)
+    async def not_whole(_, e: ValidationError):
+        return JSONResponse(dict(detail=f"This does not hold together: {e.errors()[0]['msg'].removeprefix('Value error, ')[:300]}"), 400)
 
     @app.exception_handler(RequestValidationError)
     async def wrong(_, e: RequestValidationError):
@@ -211,13 +229,21 @@ def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | N
     # ---------------------------------------------------------------- the working month
     def screen(u: dict) -> dict:
         info = work.info()
-        out = dict(user=u, files=info["files"], as_on=info["as_on"], ready=False, error="")
+        out = dict(user=u, files=info["files"], as_on=info["as_on"], ready=False, error="", projects=0, new_cost_centres=0, suggest=None)
+        last = max((f["last"] for f in info["files"] if f["kind"] == "gl"), default=None)
+        if last and not info["as_on"]:  # offered on the screen, and used only when the user says so
+            d = date.fromisoformat(last)
+            out["suggest"] = str(date(d.year, d.month, monthrange(d.year, d.month)[1]))
         try:
+            got = work.lines()
+            config = got[0] if got else load_config(work.seed)
+            out["projects"] = len({h.project for h in config.budget_heads} & {p.code for p in config.projects if p.active})
+            if got:
+                new = got[1][got[1]["why"] == "New cost centre"]
+                out["new_cost_centres"] = int(new["Cost Center"].nunique())
             s = work.state()
         except (WorkError, ValueError) as e:
             return out | dict(error=str(e))
-        except FileNotFoundError as e:
-            return out | dict(error=f"{Path(e.filename).name} is not in config_seed. Run scripts/seed_from_workbook.py first")
         if s is None:
             return out
         made = [dict(kind=k, files=[dict(name=n, size=len(d)) for n, d in m["files"].items()], say=m["say"]) for k, m in work.ready_files(s).items()]
@@ -228,11 +254,11 @@ def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | N
         return screen(u)
 
     @app.post("/api/work/files")
-    async def add_files(u: Editor, files: Annotated[list[UploadFile], File()]):
+    async def add_files(u: Editor, files: Annotated[list[UploadFile], File()], more: bool = False):
         for f in files:
             new = work.add_file(f.filename or "", await data_of(f))
             accounts.note(u["name"], "File added", f"{new['name']}, {new['entity']}, {new['rows']} rows")
-        return screen(u)
+        return {} if more else screen(u)  # the month is worked out after the last file
 
     @app.delete("/api/work/files/{sha}")
     def drop_file(sha: str, u: Editor):
@@ -547,9 +573,111 @@ def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | N
             accounts.note(u["name"], "Trial email" if r["trial"] else "Email", f"{r['name']} to {', '.join(r['to'])}: {r['status']} {r['detail']}")
         return dict(results=done, preview=preview(u))
 
+    # ---------------------------------------------------------------- projects, cost centres and budgets
+    def taken() -> set[tuple[str, str]]:
+        """Project and head of the choices made in Entries that still hold."""
+        last = {(d.key, d.cost_centre, d.account): d for d in load_decisions(work.decisions)}
+        return {(d.project, d.head_code) for d in last.values() if d.project}
+
+    def register(u: dict) -> dict:
+        got, problem = None, ""
+        try:
+            got = work.lines()
+        except WorkError as e:
+            problem = str(e)
+        config = got[0] if got else load_config(work.seed)
+        lines = got and got[1]
+        found = cost_centres(lines, config)
+        spent = {}
+        if lines is not None:
+            counted = lines[lines["action"].isin([Action.COUNT, Action.MANAGEMENT_FEE])]
+            spent = {k: round(float(v), 2) for k, v in counted.groupby(["project", "head_code"])["net"].sum().items()}
+        projects = []
+        for p in config.projects:
+            x = get_project(config, p.code)
+            d = x.model_dump(mode="json") | dict(code=p.code)
+            for k in [*d["links"], *(k for h in d["heads"] for k in h["links"])]:
+                k["say"] = pattern_text(k["pattern"]) if k["pattern"] else ""
+            for h in d["heads"]:
+                h["spent"] = spent.get((p.code, h["code"]), 0.0)
+            projects.append(d)
+        grants = []
+        if lines is not None:
+            opening = {}
+            for f in work.info()["files"]:
+                if f["kind"] == "tb":
+                    opening |= read_opening(f)
+            grants = [dict(name=a, opening=opening.get(a)) for a in sorted(set(lines["Account"][lines["Account"].str.contains("^grant received", case=False)]))]
+        return dict(projects=projects, cost_centres=found, categories=[c.value for c in Category], grant_accounts=grants, gl=lines is not None, problem=problem)
+
+    def read_opening(f: dict) -> dict:
+        t = trial_balance(f["sha"], work.path(f))
+        return {a: round(-float(o), 2) for a, o in zip(t["Account"], t["opening"])}
+
+    def change(f) -> Config:
+        with work.lock:
+            old = load_config(work.seed)
+            return store.save(work.seed, work.runs / "config_history", old, f(old))
+
+    @app.get("/api/projects")
+    def get_projects(u: Anyone):
+        return register(u)
+
+    def as_on() -> date | None:
+        d = work.info()["as_on"]
+        return date.fromisoformat(d) if d else None
+
+    @app.post("/api/projects")
+    def new_project(x: ProjectIn, u: Reviewer):
+        change(lambda c: put_project(c, None, x, u["name"], date.today(), as_on())[0])
+        accounts.note(u["name"], "Project added", x.name)
+        return register(u)
+
+    @app.put("/api/projects/{code}")
+    def set_project(code: str, x: ProjectIn, u: Reviewer):
+        change(lambda c: put_project(c, code, x, u["name"], date.today(), as_on(), taken())[0])
+        accounts.note(u["name"], "Project changed", x.name)
+        return register(u)
+
+    @app.delete("/api/projects/{code}")
+    def delete_project(code: str, u: Reviewer):
+        change(lambda c: drop_project(c, code, taken()))
+        accounts.note(u["name"], "Project deleted", code)
+        return register(u)
+
+    @app.post("/api/cost-centres")
+    def place(x: PlaceIn, u: Reviewer):
+        if x.back:
+            change(lambda c: bring_back(c, x.cost_centres))
+        else:
+            if x.project and not x.head_code:
+                raise WorkError("Choose the budget head")
+            change(lambda c: place_cost_centres(c, x.cost_centres, x.project, x.head_code))
+        what = "Cost centres brought back" if x.back else "Cost centres placed" if x.project else "Cost centres left out"
+        accounts.note(u["name"], what, f"{len(x.cost_centres)}: {', '.join(x.cost_centres[:5])}")
+        return register(u)
+
+    @app.get("/api/projects-excel")
+    def projects_excel(_: Anyone, empty: bool = False):
+        name = "Projects and budgets format.xlsx" if empty else "Projects and budgets.xlsx"
+        return Response(write_book(None if empty else load_config(work.seed)), media_type=KINDS[".xlsx"],
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.post("/api/projects-excel")
+    async def load_projects(u: Reviewer, file: Annotated[UploadFile, File()]):
+        data, names = await data_of(file), []
+
+        def put(c: Config) -> Config:
+            new, found = read_book(data, c, u["name"], date.today(), taken())
+            names.extend(found)
+            return new
+        change(put)
+        accounts.note(u["name"], "Projects read from Excel", f"{len(names)}: {', '.join(names[:12])}")
+        return register(u) | dict(read=names)
+
     # ---------------------------------------------------------------- config
     def tables() -> dict[str, Path]:
-        return {p.name: p for p in sorted(work.seed.iterdir()) if p.suffix in (".yaml", ".csv") and p.name != "unmapped_cost_centres.csv"}
+        return store.files(work.seed)
 
     @app.get("/api/config")
     def config_list(_: Reviewer):
@@ -560,23 +688,13 @@ def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | N
         with work.lock:
             if name not in tables():
                 raise HTTPException(404, "There is no such table")
-            with tempfile.TemporaryDirectory() as tmp:  # the whole config is read with the change before anything is replaced
-                for n, p in tables().items():
-                    Path(tmp, n).write_bytes(x.text.replace("\r\n", "\n").encode() if n == name else p.read_bytes())
-                try:
-                    load_config(Path(tmp))
-                except ValidationError as e:
-                    first = e.errors()[0]
-                    raise WorkError(f"{' '.join(map(str, first['loc']))}: {first['msg']}") from None
-                except (yaml.YAMLError, ValueError, TypeError, KeyError) as e:
-                    raise WorkError(f"This table cannot be read: {str(e)[:300]}") from None
-                old = work.runs / "config_history"
-                old.mkdir(parents=True, exist_ok=True)
-                target = tables()[name]
-                (old / f"{datetime.now():%Y%m%d_%H%M%S_%f} {name}").write_bytes(target.read_bytes())
-                new = target.with_name(target.name + ".new")
-                new.write_bytes(Path(tmp, name).read_bytes())
-                os.replace(new, target)
+            try:
+                store.save_text(work.seed, work.runs / "config_history", {name: x.text})
+            except ValidationError as e:
+                first = e.errors()[0]
+                raise WorkError(f"{' '.join(map(str, first['loc']))}: {first['msg']}") from None
+            except (yaml.YAMLError, ValueError, TypeError, KeyError) as e:
+                raise WorkError(f"This table cannot be read: {str(e)[:300]}") from None
         accounts.note(u["name"], "Config changed", name)
         return config_list(u)
 

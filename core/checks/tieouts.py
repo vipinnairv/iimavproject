@@ -153,7 +153,7 @@ def run_checks(lines: pd.DataFrame, config: Config, result: Result, tbs: list[tu
                      table=above.assign(project=above["project"].map(names))[["project", "head", "budget", "actual", "balance"]]
                      if len(above) else None))
     inputs = config.reporting_period.as_on
-    if inputs != result.as_on:
+    if inputs != result.as_on and (config.fund_lines or config.reco_items):
         out.append(Check("inputs", "Receipts and reco inputs are for the as on date", NOTE,
                          f"They were last set as on {inputs:%d.%m.%Y}. A new receipt shows as a reco difference till it is added"))
     return out

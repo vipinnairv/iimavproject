@@ -16,6 +16,7 @@ from core.classify.lines import classify_lines
 from core.config.decisions import load_decisions
 from core.config.loader import SEED, load_config
 from core.config.schema import ACTION_LABELS, Action, Config
+from core.config.store import save_text
 from core.engine.run import Result, compute
 from core.ingest.erpnext_gl import read_gl
 from core.ingest.trial_balance import read_tb, tb_date
@@ -74,6 +75,7 @@ class Work:
         self.lock = threading.RLock()  # one change or calculation at a time
         self.making = threading.Lock()
         self._state: tuple[str, State] | None = None
+        self._lines: tuple[str, tuple[Config, pd.DataFrame]] | None = None
         self.made: dict[str, dict] = {}  # kind: stamp, files, packs, say
         self.saved: tuple[str, Path] | None = None
 
@@ -120,7 +122,8 @@ class Work:
             new |= dict(name=name, sha=sha, entity=str(df["entity"].iloc[0]))
             info["files"] = [f for f in info["files"] if (f["kind"], f["entity"]) != (new["kind"], new["entity"])] + [new]
             if not info["as_on"] and new["kind"] == GL:
-                info["as_on"] = str(load_config(self.seed).reporting_period.as_on)
+                if (self.seed / "reporting_period.yaml").exists():
+                    info["as_on"] = str(load_config(self.seed).reporting_period.as_on)
             self._write(info)
             self._tidy(info)
         return new
@@ -141,6 +144,8 @@ class Work:
 
     def set_date(self, as_on: date) -> None:
         with self.lock:
+            if not (self.seed / "reporting_period.yaml").exists():
+                save_text(self.seed, self.runs / "config_history", {"reporting_period.yaml": f"as_on: {as_on}\n"})
             self._write(self.info() | dict(as_on=str(as_on)))
 
     def set_notes(self, state: State, notes: Notes) -> None:
@@ -154,25 +159,42 @@ class Work:
         saved = sorted(str(p) for p in self.runs.glob("*/*/run.json"))
         return repr((info, *map(seen, [self.decisions, self.accepts, *sorted(self.seed.glob("*.*")), *sorted(plans.glob("*.json"))]), saved))
 
+    def lines(self) -> tuple[Config, pd.DataFrame] | None:
+        """Every GL entry up to the as on date with its place. None when there is no GL dump yet."""
+        with self.lock:
+            info = self.info()
+            key = self._key(info | dict(notes=None))
+            if self._lines and self._lines[0] == key:
+                return self._lines[1]
+            dumps = [f for f in info["files"] if f["kind"] == GL]
+            if not dumps:
+                return None
+            config = load_config(self.seed)
+            gl = pd.concat([_gl(f["sha"], self.path(f)) for f in dumps], ignore_index=True)
+            if info["as_on"]:
+                as_on = date.fromisoformat(info["as_on"])
+                gl = gl[gl["Posting Date"].dt.date <= as_on]
+                start = pd.Timestamp(as_on.year - (as_on.month < 4), 4, 1)
+                if (gl["Posting Date"] < start).any():
+                    raise WorkError(f"The GL dump has entries before {start:%d.%m.%Y}. Use the dump of one financial year, or change the as on date")
+                if gl.empty:
+                    raise WorkError("There is no entry up to this as on date")
+            got = config, classify_lines(gl, config, load_decisions(self.decisions))
+            self._lines = (key, got)
+            return got
+
     def state(self) -> State | None:
-        """None when there is no GL dump yet."""
+        """None till there is a GL dump, an as on date and a project with a budget."""
         with self.lock:
             info = self.info()
             key = self._key(info)
             if self._state and self._state[0] == key:
                 return self._state[1]
-            dumps = [f for f in info["files"] if f["kind"] == GL]
-            if not dumps:
+            if not info["as_on"] or not (got := self.lines()):
                 return None
-            config, as_on = load_config(self.seed), date.fromisoformat(info["as_on"])
-            gl = pd.concat([_gl(f["sha"], self.path(f)) for f in dumps], ignore_index=True)
-            gl = gl[gl["Posting Date"].dt.date <= as_on]
-            start = pd.Timestamp(as_on.year - (as_on.month < 4), 4, 1)
-            if (gl["Posting Date"] < start).any():
-                raise WorkError(f"The GL dump has entries before {start:%d.%m.%Y}. Use the dump of one financial year, or change the as on date")
-            if gl.empty:
-                raise WorkError("There is no entry up to this as on date")
-            lines = classify_lines(gl, config, load_decisions(self.decisions))
+            (config, lines), as_on = got, date.fromisoformat(info["as_on"])
+            if not {h.project for h in config.budget_heads} & {p.code for p in config.projects if p.active}:
+                return None
             result = compute(lines, config, as_on)
             tbs = [(_tb(f["sha"], self.path(f)), tb_date(f["name"])) for f in info["files"] if f["kind"] == TB]
             before = last_run(self.runs, as_on)
@@ -193,7 +215,9 @@ class Work:
     def need(self) -> State:
         s = self.state()
         if s is None:
-            raise WorkError("Add the GL dumps first")
+            info = self.info()
+            missing = "the GL dump" if not any(f["kind"] == GL for f in info["files"]) else "a project with its budget" if info["as_on"] else "the as on date"
+            raise WorkError(f"Add {missing} first")
         return s
 
     def ready_files(self, state: State) -> dict[str, dict]:

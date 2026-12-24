@@ -17,6 +17,7 @@ from core.config.loader import SEED, load_config
 
 DATA = Path("/data")
 CONFIG_ENDS = (".yaml", ".csv")
+NAME = "F&A Team"  # till the user gives a name in Settings
 
 
 async def _here(call, *args, **_):
@@ -31,26 +32,31 @@ class Local:
     def __init__(self, data: Path = DATA):
         self.data, self.runs, self.config = data, data / "runs", data / "config_seed"
         self.app = self.token = None
-        if self.ready:
-            self.start()
+        self.start()
 
     @property
-    def ready(self) -> bool:
-        return (self.config / "projects.yaml").exists() and (self.data / "name.txt").exists()
+    def name(self) -> str:
+        path = self.data / "name.txt"
+        return path.read_text(encoding="utf-8") if path.exists() else NAME
 
     def start(self) -> None:
+        self.data.mkdir(parents=True, exist_ok=True)
         self.app = create_app(self.runs, self.config)
-        name, accounts = (self.data / "name.txt").read_text(encoding="utf-8"), self.app.state.accounts
+        name, accounts = self.name, self.app.state.accounts
         # The computer's own sign in guards this copy, so there is one user here and no password.
         with accounts._db() as db:
             db.execute("insert or ignore into users(name, salt, hash, role) values(?,?,?,?)", (name, b"none", b"none", REVIEWER))
         self.token = accounts.open_session(name, 24 * 365)
 
-    def setup(self, data: bytes, name: str) -> None:
-        """Takes the project setup, the ready to run zip or a backup. The new config is tested before the old one goes."""
+    def rename(self, name: str) -> None:
         name = " ".join(name.split())
-        if not self.ready and not 2 <= len(name) <= 60:
+        if not 2 <= len(name) <= 60:
             raise ValueError("Give your name in 2 to 60 letters")
+        (self.data / "name.txt").write_text(name, encoding="utf-8")
+        self.start()
+
+    def setup(self, data: bytes) -> None:
+        """Takes a backup, or any zip with a config_seed folder in it. The new config is tested before the old one goes."""
         try:
             z = zipfile.ZipFile(io.BytesIO(data))
         except zipfile.BadZipFile:
@@ -70,19 +76,16 @@ class Local:
                     to.parent.mkdir(parents=True, exist_ok=True)
                     to.write_bytes(z.read(i))
             if not (config / "projects.yaml").exists():
-                raise ValueError("This zip has no project setup in it. Choose the ready to run zip, the project setup or a backup")
+                raise ValueError("This zip is not a backup of this app")
             try:
                 load_config(config)
             except Exception as e:
-                raise ValueError(f"The project setup could not be read: {str(e)[:300]}") from None
-            self.data.mkdir(parents=True, exist_ok=True)
+                raise ValueError(f"The backup could not be read: {str(e)[:300]}") from None
             shutil.rmtree(self.config, ignore_errors=True)
             shutil.copytree(config, self.config)
             if runs.exists():
                 shutil.rmtree(self.runs, ignore_errors=True)
                 shutil.copytree(runs, self.runs)
-        if name:
-            (self.data / "name.txt").write_text(name, encoding="utf-8")
         self.start()
 
     def backup(self) -> bytes:

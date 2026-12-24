@@ -25,19 +25,26 @@ def zipped(**files):
     return out.getvalue()
 
 
-def test_wrong_setup_is_refused_and_changes_nothing(local):
-    for data, say in ((b"x", "zip"), (zipped(a="b"), "no project setup"), (zipped(**{"config_seed/projects.yaml": "- nonsense: 1"}), "could not be read")):
+def test_wrong_backup_is_refused_and_changes_nothing(local):
+    for data, say in ((b"x", "zip"), (zipped(a="b"), "not a backup"), (zipped(**{"config_seed/projects.yaml": "- nonsense: 1"}), "could not be read")):
         with pytest.raises(ValueError, match=say):
-            local.setup(data, "Tester")
-        assert not local.ready and not local.data.exists()
+            local.setup(data)
+        assert (local.config / "projects.yaml").read_text().strip() == "[]"
 
 
-def test_one_user_without_password_can_call_the_app(local):
-    from api.main import create_app
-    local.data.mkdir()
-    (local.data / "name.txt").write_text("Tester")
-    local.start()
-    status, kind, _, body = asyncio.run(local.ask("GET", "/api/me", "", b""))
-    assert create_app and status == 200 and "json" in kind and json.loads(body)["user"] == dict(name="Tester", role="Reviewer")
+def ask(local, path):
+    status, kind, _, body = asyncio.run(local.ask("GET", path, "", b""))
+    assert status == 200 and "json" in kind
+    return json.loads(body)
+
+
+def test_opens_with_no_setup_and_no_password(local):
+    assert ask(local, "/api/me")["user"] == dict(name="F&A Team", role="Reviewer")
+    w = ask(local, "/api/work")
+    assert w["projects"] == 0 and not w["ready"] and not w["error"]
+    local.rename("Tester")
+    assert ask(local, "/api/me")["user"]["name"] == "Tester"
+    local.setup(local.backup())
+    assert ask(local, "/api/projects")["projects"] == []
     local.clear()
     assert not list(local.data.iterdir())

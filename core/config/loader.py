@@ -1,5 +1,6 @@
 """Read the config files."""
 import csv
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -25,7 +26,9 @@ def load_settings(folder: Path = SEED) -> Settings:
 
 def load_config(folder: Path = SEED) -> Config:
     data = {t: _yaml(folder / f"{t}.yaml")
-            for t in ("projects", "budget_heads", "overhead_rules", "startup_list", "reporting_period")}
+            for t in ("projects", "budget_heads", "overhead_rules", "startup_list")}
+    period = folder / "reporting_period.yaml"  # not there till the user gives the first as on date
+    data["reporting_period"] = _yaml(period) if period.exists() else dict(as_on=date.today())
     data |= {t: _yaml(folder / f"{t}.yaml") for t in OPTIONAL if (folder / f"{t}.yaml").exists()}
     for t in CSV_TABLES:
         with open(folder / f"{t}.csv", encoding="utf-8", newline="") as f:
