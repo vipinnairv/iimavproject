@@ -98,9 +98,13 @@ class Accounts:
                 self.misses[name.lower()] = (n + 1, time.time())
                 raise AccountError("The name or the password is not right")
             self.misses.pop(name.lower(), None)
-            token = secrets.token_urlsafe(32)
+        return self.open_session(u["name"])
+
+    def open_session(self, name: str, hours: float = HOURS) -> str:
+        token = secrets.token_urlsafe(32)
+        with self._db() as db:
             db.execute("delete from sessions where till<?", (time.time(),))
-            db.execute("insert into sessions values(?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), u["name"], time.time() + HOURS * 3600))
+            db.execute("insert into sessions values(?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), name, time.time() + hours * 3600))
         return token
 
     def who(self, token: str | None) -> dict | None:

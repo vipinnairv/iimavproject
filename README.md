@@ -3,6 +3,16 @@
 Turns the monthly ERPNext GL dumps (FCRA and Non FCRA) into the Budget Vs Actual workbook.
 Read ARCHITECTURE.md for the design and CLAUDE.md for the rules.
 
+## Open it in the browser
+
+https://vipinnairv.github.io/iimavproject/ is the full app. Python runs inside the browser tab, so the files are read on your
+computer and nothing is uploaded. It asks once for the project setup, which is never kept in this repo. It keeps the month in
+that browser only, so save a backup every month. Sending emails, more than one user and Our workbook need the copy that runs
+on a computer.
+
+After a change in `api/`, `core/` or `web/`, build it again with `npm run build` in `web/`, `npm pack pyodide@314.0.8` in an
+empty folder, and then `uv run python -m scripts.build_pages <the unpacked package folder>`.
+
 ## Status
 
 Phases 0 to 5 of ARCHITECTURE.md are built.

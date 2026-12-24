@@ -77,6 +77,7 @@ Drag and drop the ERPNext GL dumps (FCRA and Non FCRA) and get a ready Budget Vs
 The other scripts of the manual MIS hold real figures, so they stay off git.
 
 ## Working style
+- GitHub Pages serves `index.html` and `pages/` in public. Never put project data, GL dumps or config files other than `rules.yaml` in them.
 - Small commits, one module at a time, with tests.
 - The screen follows THEME.md. After a change in `web/src`, run `npm run build` in `web/` and commit `web/dist` too.
 - Ask before changing any business rule. Rules come from F&A (Vipin Nair), and the reasons are in ARCHITECTURE.md section 8.

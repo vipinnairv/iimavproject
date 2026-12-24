@@ -12,6 +12,8 @@ runs/
 *.parquet
 *.pptx
 *.zip
+!pages/app-*.zip
+!pages/py/python_stdlib.zip
 # Built by scripts/seed_from_workbook.py from the workbook and GL dumps
 config_seed/*
 !config_seed/rules.yaml

@@ -35,7 +35,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   const form = body instanceof FormData;
   let r: Response;
   try {
-    r = await fetch(`/api/${path}`, { method, headers: { "x-bva": "1", ...(body && !form ? { "Content-Type": "application/json" } : {}) },
+    r = local ? await tab(method, `/api/${path}`, body) : await fetch(`/api/${path}`, { method, headers: { "x-bva": "1", ...(body && !form ? { "Content-Type": "application/json" } : {}) },
       body: form ? body : body === undefined ? undefined : JSON.stringify(body) });
   } catch {
     throw new ApiError("The app is not answering. Check that it is still running", 0);
@@ -43,6 +43,35 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new ApiError(typeof data?.detail === "string" ? data.detail : `The app could not do this (${r.status})`, r.status);
   return data as T;
+}
+
+/** True on GitHub Pages, where Python runs in a worker of this tab and no file leaves the computer. */
+export const local = !!document.querySelector('meta[name="bva-mode"][content="browser"]');
+type Answer = { status: number; type: string; name: string; body: Uint8Array };
+const waiting = new Map<number, [(x: any) => void, (e: Error) => void]>();
+let worker: Worker | null = null, count = 0, told: (s: string) => void = () => {};
+export function inTab<T>(op: string, x: object = {}, tell?: (s: string) => void): Promise<T> {
+  if (tell) told = tell;
+  if (!worker) {
+    worker = new Worker(new URL("pages/worker.js", document.baseURI), { type: "module" });
+    worker.onmessage = ({ data }) => { if (data.say) return told(data.say); const w = waiting.get(data.id); waiting.delete(data.id); if (data.error) w?.[1](new Error(data.error)); else w?.[0](data.ok); };
+    worker.onerror = () => { waiting.forEach((w) => w[1](new Error("The app could not start in this browser. Please use the latest Chrome or Edge"))); waiting.clear(); };
+  }
+  return new Promise((ok, bad) => { waiting.set(++count, [ok, bad]); worker!.postMessage({ id: count, op, ...x }); });
+}
+async function tab(method: string, path: string, body?: unknown): Promise<Response> {
+  const q = new Response(body instanceof FormData ? body : body === undefined ? null : JSON.stringify(body));
+  const a = await inTab<Answer>("ask", { method, path, kind: body instanceof FormData ? q.headers.get("content-type") : body === undefined ? "" : "application/json", body: await q.arrayBuffer() });
+  return new Response(a.body as BlobPart, { status: a.status, headers: { "content-type": a.type, "content-disposition": a.name } });
+}
+const put = (href: string, name: string) => { const a = document.createElement("a"); a.href = href; a.download = name; document.body.append(a); a.click(); a.remove(); };
+export const keep = (data: Uint8Array, name: string, type = "application/zip") => { const u = URL.createObjectURL(new Blob([data as BlobPart], { type })); put(u, name); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+/** Downloads a file of the app. */
+export async function download(path: string) {
+  if (!local) return put(path, "");
+  const r = await tab("GET", path);
+  if (!r.ok) throw new ApiError((await r.json().catch(() => null))?.detail ?? "The file could not be made", r.status);
+  keep(new Uint8Array(await r.arrayBuffer()), /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? "file", r.headers.get("content-type") ?? "");
 }
 
 export const files = (list: Iterable<File>) => {
