@@ -2,7 +2,24 @@
 import { loadPyodide } from "./py/pyodide.mjs";
 
 let py, local;
-const say = (text) => postMessage({ say: text });
+const at = (now, upto) => postMessage({ at: now, upto });
+// Counts the bytes of the files as they come in, for the loading bar. Downloading takes it to 70%.
+function count(total) {
+  const plain = self.fetch.bind(self);
+  let got = 0, last = 0;
+  self.fetch = async (...x) => {
+    const r = await plain(...x);
+    if (!r.ok || !r.body) return r;
+    const body = r.body.pipeThrough(new TransformStream({ transform(part, out) {
+      got += part.byteLength;
+      const now = Math.min(70, (got / total) * 70);
+      if (now - last >= 0.5) at((last = now), Math.min(70, now + 2));
+      out.enqueue(part);
+    } }));
+    return new Response(body, { status: r.status, headers: r.headers });
+  };
+  return () => { self.fetch = plain; };
+}
 const sync = (load) => new Promise((ok, bad) => py.FS.syncfs(load, (e) => (e ? bad(e) : ok())));
 
 // Two tabs would write over each other, so only one tab may hold the app.
@@ -18,28 +35,33 @@ const OPS = {
       await new Promise((ok) => setTimeout(ok, 500));
     }
     const parts = await (await fetch(new URL("parts.json", import.meta.url), { cache: "no-cache" })).json();
-    say("Step 1 of 3. Getting Python");
+    const done = count(parts.size);
     py = await loadPyodide({ indexURL: new URL("py/", import.meta.url).href });
-    say("Step 2 of 3. Getting the Excel and PowerPoint tools");
     await py.loadPackage(parts.packages, { messageCallback: () => {} });
-    say("Step 3 of 3. Opening the app");
     const r = await fetch(new URL(parts.app, import.meta.url));
     if (!r.ok) throw new Error("A part of the app could not be fetched. Please refresh the page");
     py.FS.mkdirTree("/app");
-    py.unpackArchive(await r.arrayBuffer(), "zip", { extractDir: "/app" });
+    const zip = await r.arrayBuffer();
+    done();
+    at(72, 78);
+    py.unpackArchive(zip, "zip", { extractDir: "/app" });
     py.FS.mkdirTree("/data");
     py.FS.mount(py.FS.filesystems.IDBFS, {}, "/data");
     await sync(true);
+    at(80, 97);
     navigator.storage?.persist?.();
     py.runPython("import sys; sys.path[:0] = ['/app', '/app/libs']");
     local = py.runPython("from api.browser import Local; Local()");
-    return local.ready;
+    await sync(false);
+    at(97, 99);
+    return true;
   },
-  async setup({ name, body }) {
-    call(() => local.setup(bytes(body), name));
+  async setup({ body }) {
+    call(() => local.setup(bytes(body)));
     await sync(false);
     return true;
   },
+  async rename({ name }) { call(() => local.rename(name)); await sync(false); return true; },
   backup: async () => out(call(() => local.backup())),
   async clear() { local.clear(); await sync(false); return true; },
   async ask({ method, path, kind, body }) {

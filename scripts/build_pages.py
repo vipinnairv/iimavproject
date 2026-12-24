@@ -73,7 +73,8 @@ def main(pyodide: Path) -> None:
     for old in OUT.glob("app-*.zip"):
         old.unlink()
     (OUT / name).write_bytes(data)
-    (OUT / "parts.json").write_text(json.dumps(dict(packages=PARTS, app=name)), encoding="utf-8")
+    size = len(data) + sum((py / n).stat().st_size for n in [*names, *CORE] if not n.endswith(".mjs"))  # for the loading bar
+    (OUT / "parts.json").write_text(json.dumps(dict(packages=PARTS, app=name, size=size)), encoding="utf-8")
 
     shutil.rmtree(OUT / "assets", ignore_errors=True)
     shutil.copytree(ROOT / "web/dist/assets", OUT / "assets")
