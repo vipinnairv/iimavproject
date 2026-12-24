@@ -58,13 +58,13 @@ function App() {
     await download(`/api/files/${encodeURIComponent(w.made.find((m) => m.kind === "workbook")!.files[0].name)}`);
     return w;
   }, "The Excel file is in your downloads");
-  const letters = user.name.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
+  const letters = work.user.name.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
   return <div className="shell"><nav className="nav" aria-label="Screens"><div><span className="logo gradient" aria-hidden="true">BA</span><div><h1>Budget Vs Actual</h1><p>CIIE Initiatives</p></div></div>
     {list.map((v) => <button key={v} className={`go tone-${HUES[Object.keys(VIEWS).indexOf(v) % HUES.length]} ${v === view ? "on" : ""}`} aria-current={v === view ? "page" : undefined} onClick={() => go(v)}><Icon name={VIEWS[v][1]} />{VIEWS[v][0]}{v === "entries" && work.waiting > 0 && <b>{work.waiting}</b>}{v === "register" && work.new_cost_centres > 0 && work.projects > 0 && <b>{work.new_cost_centres}</b>}{v === "checks" && failed > 0 && <b>{failed}</b>}</button>)}
     <div className="out">{local ? <button className="go tone-teal" onClick={() => act("Making the backup", backup, "The backup is in your downloads")}><Icon name="down" />Save a backup</button> : <button className="go tone-rose" onClick={() => act("Signing out", async () => { await call("POST", "sign-out"); setUser(null); setWork(null); })}><Icon name="out" />Sign out</button>}</div></nav>
     <div style={{ minWidth: 0 }}><header className="bar"><i className="rainbow" aria-hidden="true" /><div><span><b>{work.as_on ? `As on ${day(work.as_on)}` : "No month yet"}</b></span>{work.ready && <span className={`pill ${failed ? "fail" : "pass"}`}><Icon name={failed ? "warn" : "check"} size={14} />{failed ? `${failed} to fix in Checks` : "All checks tie"}</span>}<span className="grow" />
       {work.ready && (edit || book) && <button className="main" disabled={!!busy || failed > 0} title={failed ? "The checks must tie first" : "The full MIS workbook as on this date"} onClick={excel}><Icon name="down" size={16} />Export to Excel</button>}
-      <button className="icon" onClick={flip} title={l.dark ? "Light colours" : "Dark colours"} aria-label={l.dark ? "Light colours" : "Dark colours"}><Icon name="moon" size={16} /></button><span style={{ textAlign: "right" }}>{user.name}<small>{user.role}</small></span><span className="logo round gradient" aria-hidden="true">{letters}</span></div></header>
+      <button className="icon" onClick={flip} title={l.dark ? "Light colours" : "Dark colours"} aria-label={l.dark ? "Light colours" : "Dark colours"}><Icon name="moon" size={16} /></button><span style={{ textAlign: "right" }}>{work.user.name}<small>{user.role}</small></span><span className="logo round gradient" aria-hidden="true">{letters}</span></div></header>
       <main key={view + at.id}>{VIEWS[view][2](ctx)}</main></div>{toast}</div>;
 }
 

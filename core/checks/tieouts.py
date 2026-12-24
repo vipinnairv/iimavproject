@@ -130,7 +130,7 @@ def run_checks(lines: pd.DataFrame, config: Config, result: Result, tbs: list[tu
         wrong = [names[g.project] for g in config.grant_ledgers if set(g.grant_received_accounts) <= set(openings.index)
                  and abs(openings[g.grant_received_accounts].sum() + float(g.opening_balance)) > NEAR]
         out.append(_check(f"opening_{entity}", f"{entity} grant opening balances are as per the trial balance", not wrong,
-                          "Same as in config", f"Differs for {', '.join(wrong)}", wrong))
+                          "Same as in Projects and budgets", f"Differs for {', '.join(wrong)}", wrong))
     if not tbs:
         out.append(Check("tb", "GL ties to the trial balance", NOTE, "Add a trial balance to check this"))
 

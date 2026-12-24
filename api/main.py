@@ -27,13 +27,13 @@ from api.work import _tb as trial_balance
 from core.checks.tieouts import FAIL, accept
 from core.compare import compare_runs, list_runs
 from core.config.decisions import add_decisions
-from core.config import store
+from core.config import plain, store
 from core.config.book import read_book, write_book
 from core.config.decisions import load_decisions
 from core.config.loader import SEED, load_config
 from core.config.register import (ProjectIn, RegisterError, bring_back, cost_centres, drop_project, get_project, pattern_text,
                                   place_cost_centres, put_project)
-from core.config.schema import Action, Category, Config, Decision
+from core.config.schema import Action, Category, Config, Decision, Treatment
 from core.distribute import mail, microsoft
 from core.insights.narrative import Notes, llm_notes
 from core.outputs.excel.make import WorkbookError, file_name, make_workbook
@@ -103,6 +103,11 @@ class PlaceIn(BaseModel):
     back: bool = False  # takes back an earlier leave out
 
 
+class AccountIn(BaseModel):
+    account: str
+    treatment: Treatment | None = None  # None goes back to the usual treatment
+
+
 class TableIn(BaseModel):
     text: str
 
@@ -135,7 +140,7 @@ def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | N
             r.headers["Cache-Control"] = "no-store"
         return r
 
-    for kind in (AccountError, WorkError, RegisterError, WorkbookError, UpdateError, PlanError, mail.MailError):
+    for kind in (AccountError, WorkError, RegisterError, plain.SettingError, WorkbookError, UpdateError, PlanError, mail.MailError):
         app.add_exception_handler(kind, lambda _, e: JSONResponse(dict(detail=str(e)), 400))
 
     @app.exception_handler(ValidationError)
@@ -674,6 +679,32 @@ def create_app(runs: Path | None = None, seed: Path = SEED, hosts: list[str] | N
         change(put)
         accounts.note(u["name"], "Projects read from Excel", f"{len(names)}: {', '.join(names[:12])}")
         return register(u) | dict(read=names)
+
+    # ---------------------------------------------------------------- settings
+    @app.get("/api/settings")
+    def get_settings(_: Reviewer):
+        try:
+            got = work.lines()
+        except WorkError:
+            got = None
+        config = got[0] if got else load_config(work.seed)
+        return dict(limits=plain.limits(config), accounts=plain.accounts(got and got[1], config), gl=bool(got),
+                    choices=[dict(code=k, label=v) for k, v in plain.CHOICES.items()])
+
+    @app.put("/api/settings/limits")
+    def set_limits(x: plain.Limits, u: Reviewer):
+        with work.lock:
+            store.save_text(work.seed, work.runs / "config_history", plain.with_limits(work.seed, x))
+        accounts.note(u["name"], "Alert limits changed")
+        return get_settings(u)
+
+    @app.put("/api/settings/account")
+    def set_account(x: AccountIn, u: Reviewer):
+        with work.lock:
+            note = f"Set on the screen by {u['name']} on {date.today():%d.%m.%Y}"
+            store.save_text(work.seed, work.runs / "config_history", plain.with_account(work.seed, load_config(work.seed), x.account, x.treatment, note))
+        accounts.note(u["name"], "Account treatment changed", f"{x.account}: {plain.CHOICES[x.treatment] if x.treatment else 'as usual'}")
+        return get_settings(u)
 
     # ---------------------------------------------------------------- config
     def tables() -> dict[str, Path]:

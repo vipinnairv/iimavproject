@@ -273,7 +273,7 @@ def update_workbook(data: bytes, result: Result, config: Config) -> tuple[bytes,
                 elif (project, a) in heads:
                     blocks[-1][3][r] = heads[project, a]
     if not blocks:
-        raise UpdateError("No Monthly Trend sheet with the projects of the config was found, so there is nothing to update")
+        raise UpdateError("No Monthly Trend sheet with these projects was found, so there is nothing to update")
     missing = [n for n, c in names.items() if c not in {b[2] for b in blocks}]
     if missing:
         raise UpdateError(f"The Monthly Trend sheets have no table for {', '.join(missing)}")

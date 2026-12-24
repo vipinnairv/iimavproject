@@ -78,7 +78,7 @@ formulas were not tested. To check it against the official xlsx schema too, set 
 The Dashboard lists the heads to look at. Notes has the sentences for the files, and they can be edited. A figure in an edited note
 that the app does not have gives a warning. **Deck and project packs** builds a deck of 10 slides for management and a zip
 with a folder for each project. Each folder has 4 slides, a spend plan for the project manager to fill and a draft email.
-The limits of the flags are in `config_seed/rules.yaml` under `settings`.
+The limits of the flags are under Settings, Alerts.
 
 The notes come from fixed sentences. To let an LLM word them, install the extra, sign in, and fill `llm_model` in
 `rules.yaml`:

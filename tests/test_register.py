@@ -144,3 +144,27 @@ def test_filled_format_makes_projects(boss):
 def test_unknown_code_is_refused():
     with pytest.raises(RegisterError, match="no longer there"):
         put_project(make(), "NOPE", get_project(make(), make().projects[0].code).model_copy(update=dict(name="Z")), "T", TODAY)
+
+
+def test_settings_in_plain_terms(boss):
+    add_gl(boss)
+    s = boss.get("/api/settings").json()
+    assert s["limits"] == dict(near_budget=90, low_use=30, low_use_months=4, spike_times=2, reco_tolerance=5)
+    assert {a["name"]: a["treatment"] for a in s["accounts"]}["Hotel - FC"] == "expense"
+    put = lambda t: {a["name"]: a for a in boss.put("/api/settings/account", json=dict(account="Hotel - FC", treatment=t)).json()["accounts"]}  # noqa: E731
+    assert put("balance_sheet")["Hotel - FC"]["mine"]
+    travel = lambda: next(c["spent"] for c in boss.get("/api/projects").json()["cost_centres"] if c["name"] == "New :Travel - FC")  # noqa: E731
+    assert travel() == 200
+    a = put(None)["Hotel - FC"]
+    assert a["treatment"] == "expense" and not a["mine"] and travel() == 230
+    assert "cannot be changed" in boss.put("/api/settings/account", json=dict(account="Grant received from X - FC", treatment="expense")).json()["detail"]
+    new = s["limits"] | dict(near_budget=85.5)
+    assert boss.put("/api/settings/limits", json=new).json()["limits"] == new
+    assert boss.put("/api/settings/limits", json=new | dict(spike_times=0)).status_code == 422
+    rules = load_config(boss.app.state.work.seed).account_rules
+    assert [r.model_dump() for r in rules] == [r.model_dump() for r in load_config_rules()]
+
+
+def load_config_rules():
+    from core.config.loader import load_account_rules
+    return load_account_rules()
