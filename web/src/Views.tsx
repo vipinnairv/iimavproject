@@ -2,19 +2,32 @@ import { useEffect, useState } from "react";
 import { call, files, inTab, keep, local, type Check, type Entries, type Entry, type Made, type Work } from "./api";
 import { Chart, axis, tip, useLook } from "./chart";
 import { at, day, inr, num, pct, rs, size, sum } from "./format";
-import { Bar, Card, Drop, Entered, Icon, Pages, Pick, Table, type Ctx, type Drill } from "./ui";
+import { Bar, Card, Drop, Entered, Icon, Pages, Pick, Progress, Table, type Ctx, type Drill } from "./ui";
 
 const Head = ({ title, sub, children }: { title: string; sub?: string; children?: React.ReactNode }) => <div className="head"><div><span className="rainbow pill-bar" aria-hidden="true" /><h1>{title}</h1>{sub && <p>{sub}</p>}</div><span className="grow" />{children}</div>;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 // ------------------------------------------------------------------ month and files read
 export function Month({ work, busy, act, edit, go }: Ctx) {
-  const [date, setDate] = useState(work.as_on ?? "");
-  useEffect(() => setDate(work.as_on ?? ""), [work.as_on]);
+  const [date, setDate] = useState(work.as_on ?? work.suggest ?? ""), [part, setPart] = useState<[number, number] | null>(null);
+  useEffect(() => setDate(work.as_on ?? work.suggest ?? ""), [work.as_on, work.suggest]);
+  // One file at a time, so the bar shows how far it is.
+  const read = (list: File[]) => act("Reading the files", async () => {
+    let w: Work | undefined;
+    try { for (const [n, x] of list.entries()) { setPart([(n / list.length) * 100, ((n + 1) / list.length) * 100 - 1]); w = await call<Work>("POST", `work/files${n < list.length - 1 ? "?more=true" : ""}`, files([x])); } }
+    catch (e) { await call<Work>("GET", "work").then((x) => act("", async () => x)); throw e; }
+    finally { setPart(null); }
+    return w;
+  }, "The files are added");
+  const gl = work.files.some((f) => f.kind === "gl");
   return <><Head title="This month" sub="Add the ERPNext exports. The app finds out what each file is" />
     <div className="stack">
       {work.error && <p className="error">{work.error}</p>}
-      {edit && <Drop busy={!!busy} onFiles={(f) => act("Reading the files", () => call<Work>("POST", "work/files", files(f)), "The files are added")}><b>Drop the GL dumps and trial balances here</b><p className="soft">FCRA and Non FCRA, all together. A new file takes the place of the earlier one of its kind.</p></Drop>}
+      {edit && <Drop busy={!!busy} onFiles={read}><b>Drop the GL dumps and trial balances here</b><p className="soft">FCRA and Non FCRA, all together. A new file takes the place of the earlier one of its kind.</p></Drop>}
+      {part && <Card title="Reading the GL dump"><Progress now={part[0]} upto={part[1]} label="Reading" /></Card>}
+      {!part && !work.projects && <Card title="Add your projects" sub="The GL dump is read against the projects, their cost centres and budget amounts"><button className="main" onClick={() => go("register")}>Open Projects and budgets</button></Card>}
+      {!part && !work.as_on && gl && <Card title="As on date" sub="Which date is this month closed on? Entries after it are left out"><div className="row"><input type="date" aria-label="As on date" style={{ width: 190 }} value={date} disabled={!edit} onChange={(e) => setDate(e.target.value)} />{edit && <button className="main" disabled={!!busy || !date} onClick={() => act("Working out the month", async () => { const w = await call<Work>("PUT", "work/date", { as_on: date }); if (w.ready) go("home"); return w; }, "The date is set")}>Use this date</button>}</div></Card>}
+      {work.projects > 0 && work.new_cost_centres > 0 && <Card title={`${plural(work.new_cost_centres, "cost centre")} in the GL dump with no project`} sub="Put them under a project or leave them out"><button className="main" onClick={() => go("register")}>Place them</button></Card>}
       <Card title="Files in use"><Table rows={work.files} cols={[{ name: "File", get: (f) => f.name }, { name: "Kind", get: (f) => (f.kind === "gl" ? "GL dump" : "Trial balance") }, { name: "Entity", get: (f) => f.entity },
         { name: "Rows", get: (f) => inr(f.rows), right: true }, { name: "Dates", get: (f) => (f.first ? `${day(f.first)} to ${day(f.last)}` : f.last && f.last !== "None" ? `As on ${day(f.last)}` : "Date not found in the name") },
         { name: "", get: (f) => edit && <button className="link" disabled={!!busy} onClick={() => act("Removing the file", () => call<Work>("DELETE", `work/files/${f.sha}`))}>Remove</button> }]} /></Card>
@@ -43,6 +56,7 @@ export function EntriesView(c: Ctx) {
       {project && <select aria-label="Budget head" style={{ width: 230 }} value={head} onChange={(e) => first(setHead)(e.target.value)}><option value="">All heads</option>{f.heads.filter((h) => h.project === project).map((h) => <option key={h.head_code} value={h.head_code}>{h.head}</option>)}</select>}
       <select aria-label="Month" style={{ width: 140 }} value={month} onChange={(e) => first(setMonth)(e.target.value)}><option value="">All months</option>{f.months.map((m) => <option key={m}>{m}</option>)}</select>
       <input type="search" aria-label="Search" placeholder="Voucher, account, party, amount" style={{ width: 270 }} value={text} onChange={(e) => setText(e.target.value)} /></div>
+    {work.new_cost_centres > 0 && <div className="card row" style={{ marginBottom: 14 }}><span>{plural(work.new_cost_centres, "cost centre")} of the GL dump have no project. Placing them clears all their entries together.</span><span className="grow" /><button className="main" onClick={() => c.go("register")}>Place them</button></div>}
     {error && <p className="error">{error}</p>}
     {data && <><p className="soft" style={{ marginBottom: 10 }}>{inr(data.count) || 0} entries, net Rs {inr(data.total)}</p>
       <div className="stack">{data.rows.map((r) => <One key={r.key} r={r} c={c} />)}{!data.count && <p className="empty">Nothing here.</p>}</div><Pages data={data} onPage={setPage} /></>}</>;
@@ -231,17 +245,19 @@ export function Admin({ act, busy, work }: Ctx) {
   const put = (name: string, body: object, say: string) => act("Changing the user", async () => setUsers((await call<{ users: typeof users }>("PUT", `users/${encodeURIComponent(name)}`, body)).users), say);
   return <><Head title="Settings"><Pick label="Part" value={tab} onChange={setTab} options={[["config", "Mapping and rules"], ["users", local ? "This computer" : "Users"], ["audit", "Who did what"]]} /></Head>
     {tab === "config" && <Card title="Mapping and rules" sub="The whole config is tested before a change is taken, and the earlier version is kept" tools={<><select aria-label="Table" value={t} onChange={(e) => setT(e.target.value)}>{Object.keys(tables).map((x) => <option key={x}>{x}</option>)}</select><button className="main" disabled={!!busy || text === tables[t]} onClick={() => confirm(`Change ${t}? This changes the figures of the MIS.`) && act("Testing the config", async () => { setTables(await call("PUT", `config/${t}`, { text })); return call<Work>("GET", "work"); }, "The change is taken")}>Save</button></>}><textarea className="code" aria-label={t} rows={28} spellCheck={false} wrap="off" value={text} onChange={(e) => setText(e.target.value)} /></Card>}
-    {tab === "users" && local && <Computer act={act} busy={busy} />}
+    {tab === "users" && local && <Computer act={act} busy={busy} me={work.user.name} />}
     {tab === "users" && !local && <div className="stack"><Card title="Users" sub="A Preparer does the month. A Reviewer also accepts checks, signs off, sends emails and changes settings. A Viewer reads and downloads"><Table rows={users} cols={[{ name: "Name", get: (u) => u.name }, { name: "Role", get: (u) => <select aria-label={`Role of ${u.name}`} style={{ width: 150 }} value={u.role} disabled={!!busy} onChange={(e) => put(u.name, { role: e.target.value }, "The role is changed")}>{["Preparer", "Reviewer", "Viewer"].map((x) => <option key={x}>{x}</option>)}</select> },
       { name: "", get: (u) => <div className="row"><button className="plain" disabled={!!busy || u.name === work.user.name} onClick={() => put(u.name, { active: !u.active }, u.active ? "The user is stopped" : "The user can sign in again")}>{u.active ? "Stop" : "Start again"}</button><NewPassword busy={!!busy} save={(password) => put(u.name, { password }, "The password is changed")} /></div> }]} /></Card>
       <Card title="Add a user"><form className="three" onSubmit={(e) => { e.preventDefault(); void act("Adding the user", async () => { setUsers((await call<{ users: typeof users }>("POST", "users", n)).users); setN({ name: "", password: "", role: "Preparer" }); }, "The user is added"); }}><label className="f">Name<input value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} /></label><label className="f">First password, 10 letters or more<input type="password" autoComplete="new-password" value={n.password} onChange={(e) => setN({ ...n, password: e.target.value })} /></label><div className="row" style={{ alignSelf: "end" }}><select aria-label="Role" style={{ width: 150 }} value={n.role} onChange={(e) => setN({ ...n, role: e.target.value })}>{["Preparer", "Reviewer", "Viewer"].map((x) => <option key={x}>{x}</option>)}</select><button className="main" disabled={!!busy || !n.name || n.password.length < 10}>Add</button></div></form></Card></div>}
     {tab === "audit" && <Card title="Who did what"><Table most={640} rows={log} cols={[{ name: "When", get: (x) => at(x.at) }, { name: "Who", get: (x) => x.who }, { name: "What", get: (x) => x.what }, { name: "Details", get: (x) => x.detail }]} /></Card>}</>;
 }
 /** Backup, restore and removal of what this browser keeps. Only on GitHub Pages. */
-function Computer({ act, busy }: Pick<Ctx, "act" | "busy">) {
+function Computer({ act, busy, me }: { act: Ctx["act"]; busy: string; me: string }) {
   const [f, setF] = useState<File | null>(null);
-  return <div className="stack"><Card title="Backup" sub="The month, decisions and settings are kept in this browser. Clearing the browser data removes them, so save a backup every month"><button className="main" disabled={!!busy} onClick={() => act("Making the backup", async () => keep(await inTab<Uint8Array>("backup"), `Budget Vs Actual backup ${new Date().toISOString().slice(0, 10)}.zip`), "The backup is in your downloads")}>Save a backup</button></Card>
-    <Card title="Load a backup or a new project setup" sub="A backup replaces the runs and decisions here. A project setup replaces only the budgets and mapping"><div className="row"><input type="file" accept=".zip" aria-label="Backup or project setup" onChange={(e) => setF(e.target.files?.[0] ?? null)} /><button className="plain" disabled={!!busy || !f} onClick={() => confirm("Replace what this browser has with this file?") && act("Loading", async () => { await inTab("setup", { name: "", body: await f!.arrayBuffer() }); location.reload(); })}>Load</button></div></Card>
+  const [name, setName] = useState(me);
+  return <div className="stack"><Card title="Your name" sub="It is shown beside your decisions and in the list of who did what"><form className="row" onSubmit={(e) => { e.preventDefault(); void act("Saving the name", async () => { await inTab("rename", { name }); location.reload(); }); }}><input aria-label="Your name" style={{ maxWidth: 320 }} value={name} onChange={(e) => setName(e.target.value)} /><button className="plain" disabled={!!busy || name.trim().length < 2 || name.trim() === me}>Save</button></form></Card>
+    <Card title="Backup" sub="The projects, month and decisions are kept in this browser. Clearing the browser data removes them, so save a backup every month"><button className="main" disabled={!!busy} onClick={() => act("Making the backup", async () => keep(await inTab<Uint8Array>("backup"), `Budget Vs Actual backup ${new Date().toISOString().slice(0, 10)}.zip`), "The backup is in your downloads")}>Save a backup</button></Card>
+    <Card title="Load a backup" sub="It takes the place of what this browser has now"><div className="row"><input type="file" accept=".zip" aria-label="Backup" onChange={(e) => setF(e.target.files?.[0] ?? null)} /><button className="plain" disabled={!!busy || !f} onClick={() => confirm("Replace what this browser has with this file?") && act("Loading", async () => { await inTab("setup", { body: await f!.arrayBuffer() }); location.reload(); })}>Load</button></div></Card>
     <Card title="Remove everything from this computer" sub="Save a backup first. The files you downloaded stay"><button className="plain" disabled={!!busy} onClick={() => confirm("Remove the budgets, GL files, decisions and saved runs from this browser?") && act("Removing", async () => { await inTab("clear"); location.reload(); })}>Remove everything</button></Card></div>;
 }
 function NewPassword({ save, busy }: { save: (p: string) => void; busy: boolean }) {

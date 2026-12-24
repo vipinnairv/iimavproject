@@ -19,7 +19,7 @@ export type Reco = { project: string; funds: [string, number, number][]; actual:
 export type User = { name: string; role: string };
 export type InFile = { name: string; sha: string; kind: "gl" | "tb"; entity: string; rows: number; first: string | null; last: string | null };
 export type Made = { kind: string; files: { name: string; size: number }[]; say: string[] };
-export type Work = { user: User; files: InFile[]; as_on: string | null; ready: boolean; error: string; stamp: string; figures: Figures; made: Made[]; saved: boolean;
+export type Work = { user: User; files: InFile[]; as_on: string | null; ready: boolean; error: string; projects: number; new_cost_centres: number; suggest: string | null; stamp: string; figures: Figures; made: Made[]; saved: boolean;
   checks: Check[]; waiting: number; doubts: string[]; previous: string | null; recos: Reco[];
   actions: { code: string; label: string; project: boolean; head: boolean }[]; llm: boolean };
 export type Entry = { key: string; date: string; voucher: string; type: string; account: string; cost_centre: string; party: string; remarks: string; net: number;
@@ -49,12 +49,12 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 export const local = !!document.querySelector('meta[name="bva-mode"][content="browser"]');
 type Answer = { status: number; type: string; name: string; body: Uint8Array };
 const waiting = new Map<number, [(x: any) => void, (e: Error) => void]>();
-let worker: Worker | null = null, count = 0, told: (s: string) => void = () => {};
-export function inTab<T>(op: string, x: object = {}, tell?: (s: string) => void): Promise<T> {
+let worker: Worker | null = null, count = 0, told: (now: number, upto: number) => void = () => {};
+export function inTab<T>(op: string, x: object = {}, tell?: (now: number, upto: number) => void): Promise<T> {
   if (tell) told = tell;
   if (!worker) {
     worker = new Worker(new URL("pages/worker.js", document.baseURI), { type: "module" });
-    worker.onmessage = ({ data }) => { if (data.say) return told(data.say); const w = waiting.get(data.id); waiting.delete(data.id); if (data.error) w?.[1](new Error(data.error)); else w?.[0](data.ok); };
+    worker.onmessage = ({ data }) => { if (data.at !== undefined) return told(data.at, data.upto); const w = waiting.get(data.id); waiting.delete(data.id); if (data.error) w?.[1](new Error(data.error)); else w?.[0](data.ok); };
     worker.onerror = () => { waiting.forEach((w) => w[1](new Error("The app could not start in this browser. Please use the latest Chrome or Edge"))); waiting.clear(); };
   }
   return new Promise((ok, bad) => { waiting.set(++count, [ok, bad]); worker!.postMessage({ id: count, op, ...x }); });

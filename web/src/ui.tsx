@@ -81,6 +81,20 @@ export function Drop({ onFiles, busy, children, multiple = true }: { onFiles: (f
     </div>);
 }
 
+/** A bar with the percentage. It moves on slowly towards `upto` while a part that cannot be counted is running. */
+export function Progress({ now, upto, label }: { now: number; upto: number; label: string }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const from = performance.now();
+    const t = setInterval(() => setShown((x) => Math.max(x, now + (upto - now) * (1 - Math.exp((from - performance.now()) / 5000)))), 80);
+    setShown((x) => Math.max(x, now));
+    return () => clearInterval(t);
+  }, [now, upto]);
+  const n = Math.min(100, Math.floor(shown));
+  return <div className="progress"><div className="row"><b>{label}</b><span className="grow" /><b className="n">{n}%</b></div>
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={n}><i style={{ width: `${shown}%` }} /></div></div>;
+}
+
 export function Side({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => { box.current!.showModal(); }, []);

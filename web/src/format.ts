@@ -28,3 +28,10 @@ export const at = (iso: string) => `${day(iso)} ${iso.slice(11, 16)}`;
 export const size = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 export const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((t, r) => t + f(r), 0);
 export const total = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
+/** Reads an amount as people type it: 25,00,000 or 25 Lacs or Rs 1.2 Cr. null when it is no amount. */
+export const amount = (s: string): number | null => {
+  const m = /^(-?)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(cr|crs|crores?|l|lacs?|lakhs?)?\.?$/i.exec(s.trim());
+  if (!m) return null;
+  const n = Number(m[2].replace(/,/g, "")) * (m[1] ? -1 : 1);
+  return m[3] ? Math.round(n * (/^c/i.test(m[3]) ? 1e7 : 1e5) * 100) / 100 : n;
+};

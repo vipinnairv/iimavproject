@@ -6,7 +6,8 @@ Read ARCHITECTURE.md for the design and CLAUDE.md for the rules.
 ## Open it in the browser
 
 https://vipinnairv.github.io/iimavproject/ is the full app. Python runs inside the browser tab, so the files are read on your
-computer and nothing is uploaded. It asks once for the project setup, which is never kept in this repo. It keeps the month in
+computer and nothing is uploaded. It opens empty. Projects, cost centres and budget amounts are added under
+Projects and budgets, and they are never kept in this repo. It keeps the month in
 that browser only, so save a backup every month. Sending emails, more than one user and Our workbook need the copy that runs
 on a computer.
 
@@ -17,7 +18,17 @@ empty folder, and then `uv run python -m scripts.build_pages <the unpacked packa
 
 Phases 0 to 5 of ARCHITECTURE.md are built.
 
-## Build the config
+## Projects and budgets
+
+A new copy has only the account rules. Under Projects and budgets each project gets its name, budget heads, cost centres and
+budget amounts. When the GL dump is added first, Make a project fills the heads from the cost centre names and only the
+amounts are left to type. Many projects can come together from an Excel file: get the format there, fill the sheet Budgets
+and load it. Save as Excel gives the same file back with everything in it. Cost centres of a GL dump that are with no project
+are listed on that screen, to be placed or left out. Saving tests the whole config, and the earlier version is kept.
+
+## Build the config from the workbook
+
+This is optional, for the Catalyst workbook only.
 
 Keep the workbook, the two Nov 2026 GL dumps and the two trial balances of 31.10.2026 in one folder, then run:
 
@@ -31,7 +42,7 @@ Git ignores all of these because they hold project data. Only `rules.yaml` is ke
 
 ## Open the app
 
-A copy that already has the files in `config_seed/` needs only `start.bat`. It asks before it installs uv, if uv is missing. LibreOffice is needed only for Our workbook.
+`start.bat` is enough. It asks before it installs uv, if uv is missing. LibreOffice is needed only for Our workbook.
 
 ```bash
 uv run python -m api
@@ -47,7 +58,7 @@ Drop both GL dumps under This month. Entries that the rules cannot place come up
 They stay out of every total till someone chooses. Choices are saved in `runs/decisions.csv` with the name, reason and time,
 and hold for later dumps too.
 
-Once nothing is waiting, the Dashboard and Projects show the full Budget Vs Actual with
+Once nothing is waiting, the Dashboard and Project reports show the full Budget Vs Actual with
 overhead, interest, funds available and the grant recos. The Checks view lists every tie-out. A check that does
 not tie can be fixed, or accepted with a reason. After that the run can be saved in `runs/<as on date>/` with its
 inputs, config and results. The next run is compared with it, so backdated entries come up by themselves.
